@@ -1,0 +1,165 @@
+# OpenBao: a three-node cluster on Raft integrated storage.
+#
+# Stage 2 of the series. This file and the three configs in config/ are the
+# whole cluster definition. Nothing is started yet - Stage 3 does the first
+# boot, the init and the unseal.
+#
+# TLS is deliberately switched off here. Stage 8 turns it on. Do not put this
+# file on a network you do not control.
+#
+#   docker compose config      check it parses, without starting anything
+#   docker compose up -d       Stage 3 does this
+
+# ---------------------------------------------------------------------------
+# The shared block. Every node runs the same image with the same capabilities
+# and the same healthcheck; only its identity and its ports differ. Defining it
+# once as a YAML anchor means a change to the image tag or the healthcheck is a
+# one-line change, not a three-line change that can be got wrong in two places.
+#
+# "x-" is the Compose convention for a top-level key Compose itself ignores.
+# "&bao-common" names the anchor. "<<: *bao-common" merges it into a service.
+# ---------------------------------------------------------------------------
+x-bao-common: &bao-common
+  image: openbao/openbao:${BAO_VERSION:-2.7.1}
+  command: server
+  restart: unless-stopped
+
+  # NOTE: there is deliberately no "cap_add: - IPC_LOCK" here, and no
+  # "disable_mlock" in the node configs, although you will see both in almost
+  # every OpenBao and Vault compose file online.
+  #
+  # OpenBao removed mlock in 2.0.0 and made disable_mlock obsolete (GH-363), so
+  # IPC_LOCK grants a capability nothing uses. Verified on 2.7.1: the server
+  # locks no memory with or without the capability (VmLck: 0 kB), and
+  # disable_mlock = false now REFUSES to start.
+  #
+  # The swap concern mlock addressed is still real. Handle it at the OS or with
+  # cgroup limits - NOT with --memory-swappiness=0, which is a cgroup v1 knob
+  # that cgroup v2 discards, nor with the Compose key mem_swappiness, which is
+  # accepted by the schema and then silently dropped. What works on cgroup v2:
+  #
+  #   mem_limit: 512m
+  #   memswap_limit: 512m     <- equal to mem_limit, so: memory.swap.max = 0
+  #
+  # Not set here: this lab holds nothing worth protecting, and a memory limit on
+  # a learning cluster confuses more than it prevents. See
+  # 02-compose-line-by-line.md and
+  # https://openbao.org/docs/install/#post-installation-hardening
+
+  networks:
+    - bao
+
+  # A sealed node is a healthy node. By default /v1/sys/health answers 503 when
+  # the node is sealed and 501 when it is uninitialised, so without these query
+  # parameters every node would be marked unhealthy on a first boot - and
+  # depends_on: service_healthy would then never release.
+  #   standbyok=true    a standby (non-leader) node is healthy
+  #   sealedcode=200    a sealed node answers 200 instead of 503
+  #   uninitcode=200    an uninitialised node answers 200 instead of 501
+  # Verified behaviour: without these the same request answers 503.
+  healthcheck:
+    test:
+      - CMD
+      - wget
+      - -q
+      - -O
+      - "-"
+      - "http://127.0.0.1:8200/v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200"
+    interval: 10s
+    timeout: 3s
+    retries: 12
+    start_period: 10s
+
+services:
+  # -------------------------------------------------------------------------
+  # bao-1 is the node you will run `operator init` on in Stage 3. There is
+  # nothing special about it in this file: it is first only by convention, and
+  # any of the three could bootstrap the cluster.
+  # -------------------------------------------------------------------------
+  bao-1:
+    <<: *bao-common
+    container_name: bao-1
+    hostname: bao-1
+
+    # BAO_ADDR is for the CLI *inside* this container, so it points at the
+    # node's own loopback. The other three are read by the server process and
+    # must match what config/bao-1.hcl declares.
+    environment:
+      BAO_ADDR: http://127.0.0.1:8200
+      BAO_API_ADDR: http://bao-1:8200
+      BAO_CLUSTER_ADDR: http://bao-1:8201
+      BAO_RAFT_NODE_ID: bao-1
+
+    # host:container. Only the API port is published; 8201 is cluster traffic
+    # between nodes and never needs to leave the Compose network.
+    ports:
+      - "${BAO_1_PORT:-8200}:8200"
+
+    volumes:
+      # The config is mounted read-only. The server cannot rewrite its own
+      # configuration, which is what you want.
+      - ./config/bao-1.hcl:/openbao/config/bao.hcl:ro
+      # Raft data. See the note under `volumes:` at the bottom of this file -
+      # the mount path is not arbitrary.
+      - bao-1-raft:/openbao/file
+
+  bao-2:
+    <<: *bao-common
+    container_name: bao-2
+    hostname: bao-2
+    environment:
+      BAO_ADDR: http://127.0.0.1:8200
+      BAO_API_ADDR: http://bao-2:8200
+      BAO_CLUSTER_ADDR: http://bao-2:8201
+      BAO_RAFT_NODE_ID: bao-2
+    ports:
+      - "${BAO_2_PORT:-8210}:8200"
+    volumes:
+      - ./config/bao-2.hcl:/openbao/config/bao.hcl:ro
+      - bao-2-raft:/openbao/file
+
+    # Start bao-1 first and wait until its healthcheck passes. This is ordering
+    # only, not a dependency: because the healthcheck accepts a sealed node,
+    # "healthy" here means "listening", which is all bao-2 needs before it can
+    # start its retry_join attempts.
+    depends_on:
+      bao-1:
+        condition: service_healthy
+
+  bao-3:
+    <<: *bao-common
+    container_name: bao-3
+    hostname: bao-3
+    environment:
+      BAO_ADDR: http://127.0.0.1:8200
+      BAO_API_ADDR: http://bao-3:8200
+      BAO_CLUSTER_ADDR: http://bao-3:8201
+      BAO_RAFT_NODE_ID: bao-3
+    ports:
+      - "${BAO_3_PORT:-8220}:8200"
+    volumes:
+      - ./config/bao-3.hcl:/openbao/config/bao.hcl:ro
+      - bao-3-raft:/openbao/file
+    depends_on:
+      bao-1:
+        condition: service_healthy
+
+networks:
+  bao:
+    # Without an explicit name Compose would call this <project>_bao. Fixing
+    # the name keeps `docker network inspect bao` predictable, and keeps the
+    # service names used in retry_join stable across stages.
+    name: bao
+
+volumes:
+  # These are mounted at /openbao/file, which is a directory the image already
+  # creates and owns as uid 100, gid 1000 - the non-root user the server runs
+  # as. An empty named volume inherits the ownership of the directory it is
+  # mounted over, so this works.
+  #
+  # Mount a named volume on a path the image does NOT create, such as
+  # /openbao/data, and Docker creates that path owned by root. The server then
+  # cannot open its bolt file and the node fails to start. The path matters.
+  bao-1-raft:
+  bao-2-raft:
+  bao-3-raft:

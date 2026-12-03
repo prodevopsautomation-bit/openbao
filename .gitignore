@@ -1,0 +1,69 @@
+# ---------------------------------------------------------------------------
+# Secrets. Nothing in this group may ever be committed.
+#
+# Stage 3 generates five unseal keys and a root token. They are the only way
+# into the cluster and nothing can recover them - which also means anyone who
+# obtains them owns every secret you have stored.
+# ---------------------------------------------------------------------------
+.secrets/
+*.secrets
+init.json
+unseal*.json
+unseal*.txt
+root-token*
+*.token
+
+# Keys and certificates, including anything a CA script generates.
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+*.jks
+tls/
+ca/
+
+# ---------------------------------------------------------------------------
+# Local configuration. The .example files in the repository are the templates;
+# a viewer's own copy stays on their machine.
+# ---------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+
+# ---------------------------------------------------------------------------
+# Lab output. If anyone works inside a clone despite the instructions not to,
+# these keep the damage to untracked files.
+# ---------------------------------------------------------------------------
+openbao-lab/
+lab/
+data/
+file/
+logs/
+*.db
+*.snap
+*.snapshot
+audit*.log
+
+# ---------------------------------------------------------------------------
+# Editors and operating systems
+# ---------------------------------------------------------------------------
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*~
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# ---------------------------------------------------------------------------
+# Scratch
+# ---------------------------------------------------------------------------
+tmp/
+temp/
+scratch/
+*.log
+*.bak
+*.orig

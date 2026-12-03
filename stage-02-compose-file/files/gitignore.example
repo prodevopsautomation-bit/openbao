@@ -1,0 +1,29 @@
+# Copy this to ".gitignore" in your working directory before you commit
+# anything. It is shipped under a different name so that it does not affect
+# this repository's own tracking.
+#
+#   Windows PowerShell:  Copy-Item gitignore.example .gitignore
+#   macOS / Linux:       cp gitignore.example .gitignore
+#
+# Nothing in Stage 2 produces a secret. Stage 3 does, within about two minutes
+# of starting, and it is written to disk so the lab is repeatable. Put this
+# file in place now rather than remembering later.
+
+# Your own environment values. The committed file is .env.example.
+.env
+
+# Unseal keys and the initial root token. Stage 3 writes these.
+# Losing this file means losing the cluster; committing it means losing the
+# secrets. Neither is recoverable.
+.secrets/
+*.init.json
+init.json
+
+# TLS material from Stage 8. The certificate is public, the key is not.
+tls/*.pem
+tls/*.key
+
+# Local operational noise
+*.log
+.DS_Store
+Thumbs.db
